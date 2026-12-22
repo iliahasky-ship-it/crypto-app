@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Крипто-сигналы</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0d1020;color:#e8eaf6;font:15px system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}
+.card{background:#171b31;border:1px solid #272d4d;border-radius:16px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+label,small{color:#9aa0c3;font-size:12px}
+input,select,button{box-sizing:border-box;width:100%;padding:10px;border-radius:10px;border:1px solid #343b63;background:#0d1020;color:inherit;font:inherit}
+button{background:#5b6cff;border:0;cursor:pointer;margin-top:10px}
+b{display:block;font-size:20px}
+canvas{width:100%;height:220px}
+.BUY{color:#35d399}.SELL{color:#fb7185}.WAIT{color:#fbbf24}
+.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #272d4d;cursor:pointer}
+</style></head><body><main>
+<h2>📈 Крипто-сигналы</h2>
+<div class="card grid">
+<label>Монета<input id="coin" list="coins" value="BTCUSDT"><datalist id="coins"></datalist></label>
+<label>Свечи<select id="tf"><option value="15m">15 минут</option><option value="1h" selected>1 час</option><option value="4h">4 часа</option><option value="1d">1 день</option></select></label>
+<label>Капитал, USDT<input id="cap" type="number" value="100" min="0"></label>
+<label>Риск на сделку, %<input id="risk" type="number" value="1" min="0.1" max="5" step="0.1"></label>
+<label>Стоп-лосс, %<input id="stop" type="number" value="5" min="1" max="50"></label>
+</div>
+<div class="card" id="out">Загрузка…</div>
+<div class="card"><canvas id="chart" width="700" height="220"></canvas><small>Цена (белая), EMA20 (зелёная), EMA50 (розовая)</small></div>
+<div class="card"><small>Поиск свежих сигналов среди 50 самых торгуемых монет</small><button id="scan">Найти сигналы</button><div id="list"></div></div>
+<small>Приложение не открывает сделки и не гарантирует прибыль. Это не финансовый совет. Не вкладывайте деньги, которые не готовы потерять.</small>
+</main>
+<script>
+const API='https://data-api.binance.vision/api/v3/', $=id=>document.getElementById(id);
+const get=async u=>{const r=await fetch(API+u);if(!r.ok)throw Error(r.status);return r.json()};
+const closes=async(s,t)=>(await get(`klines?symbol=${s}&interval=${t}&limit=1000`)).filter(c=>c[6]<Date.now()).map(c=>+c[4]);
+const ema=(v,n)=>{const k=2/(n+1),o=[v[0]];for(let i=1;i<v.length;i++)o.push(v[i]*k+o[i-1]*(1-k));return o};
+function rsi(v){let g=0,l=0;return v.map((x,i)=>{if(!i)return 50;const d=x-v[i-1],w=Math.min(i,14);g+=(Math.max(d,0)-g)/w;l+=(Math.max(-d,0)-l)/w;return g+l?100*g/(g+l):50})}
+function signals(p){const f=ema(p,20),s=ema(p,50),r=rsi(p);return p.map((_,i)=>i<50?null:f[i-1]<=s[i-1]&&f[i]>s[i]&&r[i]<70?'BUY':f[i-1]>=s[i-1]&&f[i]<s[i]?'SELL':null)}
+function test(p){let m=1000,c=0,n=0;signals(p).forEach((x,i)=>{if(x=='BUY'&&m){c=m*.999/p[i];m=0}else if(x=='SELL'&&c){m=c*p[i]*.999;c=0;n++}});return{end:m+c*p.at(-1)*.999,hold:1000*.998*p.at(-1)/p[0],n}}
+function draw(p){const x=$('chart').getContext('2d'),a=p.slice(-150),lo=Math.min(...a),hi=Math.max(...a);x.clearRect(0,0,700,220);
+[[p,'#e8eaf6'],[ema(p,20),'#35d399'],[ema(p,50),'#fb7185']].forEach(([v,col])=>{x.strokeStyle=col;x.lineWidth=2;x.beginPath();v.slice(-150).forEach((y,i)=>x.lineTo(i*700/(a.length-1),210-(y-lo)/(hi-lo||1)*200));x.stroke()})}
+let ticket=0;
+async function load(){const id=++ticket,s=$('coin').value.trim().toUpperCase();
+try{const p=await closes(s,$('tf').value);if(id!=ticket)return;
+if(p.length<100){$('out').textContent='Мало истории по этой монете';$('chart').getContext('2d').clearRect(0,0,700,220);return}
+const sig=signals(p).at(-1)||'WAIT',t=test(p),cap=+$('cap').value,size=Math.max(0,Math.min(cap,cap*$('risk').value/(+$('stop').value||1)));
+const name={BUY:'ПОКУПКА',SELL:'ПРОДАЖА',WAIT:'ЖДАТЬ'}[sig];
+$('out').innerHTML=`<div class="grid"><div><small>Сигнал</small><b class="${sig}">${name}</b></div><div><small>Цена</small><b>${p.at(-1)}</b></div>
+<div><small>Сумма сделки</small><b>${size.toFixed(2)} USDT</b></div><div><small>Стоп-лосс при покупке сейчас</small><b>${+(p.at(-1)*(1-$('stop').value/100)).toPrecision(6)}</b></div></div>
+${size<5?'<p class="WAIT">Сумма меньше 5 USDT: биржа может не принять такой ордер.</p>':''}
+<p><small>Тест на ${p.length} свечах (без стоп-лосса): из 1000 USDT стратегия сделала ${t.end.toFixed(0)}, «купить и держать» ${t.hold.toFixed(0)}. Закрытых сделок: ${t.n}.</small></p>`;draw(p)}
+catch(e){if(id==ticket)$('out').textContent='Нет данных. Проверьте название монеты и интернет.'}}
+let top50=[];
+async function init(){const all=(await get('ticker/24hr')).filter(x=>x.symbol.endsWith('USDT')&&x.count>0&&+x.bidPrice>0&&!/^(USDC|FDUSD|TUSD|USDP|EUR)USDT$/.test(x.symbol)).sort((a,b)=>b.quoteVolume-a.quoteVolume);
+$('coins').innerHTML=all.map(x=>`<option value="${x.symbol}">`).join('');top50=all.slice(0,50).map(x=>x.symbol)}
+$('scan').onclick=async()=>{const b=$('scan'),l=$('list'),tf=$('tf').value;b.disabled=true;l.textContent='Ищу…';
+try{if(!top50.length)await init();const found=[];
+for(const s of top50){try{const p=await closes(s,tf);const g=p.length>=100&&signals(p).at(-1);if(g)found.push([s,g])}catch(e){}}
+l.innerHTML=found.map(([s,g])=>`<div class="row" data-s="${s}"><span>${s}</span><span class="${g}">${g=='BUY'?'ПОКУПКА':'ПРОДАЖА'}</span></div>`).join('')||'Свежих сигналов сейчас нет.'}
+catch(e){l.textContent='Не удалось получить список монет.'}b.disabled=false};
+$('list').onclick=e=>{const r=e.target.closest('.row');if(r){$('coin').value=r.dataset.s;load();scrollTo(0,0)}};
+document.querySelectorAll('input,select').forEach(e=>e.onchange=load);
+window.Telegram?.WebApp?.ready();window.Telegram?.WebApp?.expand();
+init().catch(()=>{});load();setInterval(load,60000);
+</script></body></html>
